@@ -23,3 +23,6 @@ nav h6{margin:14px 0 4px;color:var(--mut);font-size:10px;text-transform:uppercas
 .jogo{display:grid;grid-template-columns:1fr 56px 1fr;padding:5px 0;border-bottom:1px solid var(--line);font-size:15px}.jogo .h{text-align:right}.jogo b{text-align:center}.jogo .a{text-align:left}.jogo em{grid-column:1/-1;text-align:center;font-size:10px;color:var(--mut);font-style:normal}
 .folga{text-align:center;color:var(--mut);font-size:12px;padding:6px 0}.vazio{color:var(--mut);text-align:center;padding:40px}
 @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+table{table-layout:fixed}col.c0{width:30px}col.cn{width:40px}td:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crest{vertical-align:middle;object-fit:contain;flex:none}td .crest{margin-right:8px}
+.jogo .h,.jogo .a{display:flex;align-items:center;gap:8px}.jogo .h{justify-content:flex-end}
