@@ -1,36 +1,60 @@
 import { useEffect, useState } from 'react'
-import { Play, RotateCcw } from 'lucide-react'
+import { Play, RotateCcw, ChevronLeft, ChevronRight, Trophy, History, Calendar } from 'lucide-react'
 import { byId } from './data/clubs'
 import { standings } from './engine/standingsEngine'
-import { fullSet } from './engine/dominoEngine'
-import { load, newGame, save, simulateRound, reset } from './engine/gameEngine'
-import type { GameState } from './types'
+import { loadDb, newGame, saveDb, simulateRound, resetDb } from './engine/gameEngine'
+import type { Db } from './engine/gameEngine'
+import type { GameState, Match } from './types'
 
+type View = 'B-grupos' | 'B-semi' | 'B-final' | 'A' | 'hist'
 const Badge = ({ id }: { id: string }) => <span className="badge">{byId(id).name.slice(0,2).toUpperCase()}</span>
+const Row = ({ m }: { m: Match }) => <div className="jogo"><span className="h">{byId(m.home).name}</span><b>{m.hg === undefined ? 'x' : `${m.hg} x ${m.ag}`}</b><span className="a">{byId(m.away).name}</span></div>
+
+function Rodada({ g, round, setRound }: { g: GameState; round: number; setRound: (n: number) => void }) {
+  return <section className="rodada"><div className="rh"><button className="ghost" disabled={round<=1} onClick={() => setRound(round-1)}><ChevronLeft size={14}/></button>
+    <h3>Jogos da rodada {round}</h3><button className="ghost" disabled={round>=5} onClick={() => setRound(round+1)}><ChevronRight size={14}/></button></div>
+    <h4>Série B · Fase de grupos</h4>
+    {(['A','B'] as const).map(k => { const ms = g.matches.filter(m => m.group === k && m.round === round); const rest = g.groups[k].find(i => !ms.some(m => m.home === i || m.away === i))
+      return <div key={k}><h5>Grupo {k}</h5>{ms.map(m => <Row key={m.id} m={m}/>)}{rest && <div className="folga">Folga: {byId(rest).name}</div>}</div> })}
+  </section>
+}
+
 export default function App() {
-  const [g, setG] = useState<GameState>(() => load() ?? newGame())
-  useEffect(() => save(g), [g])
+  const [db, setDb] = useState<Db>(loadDb)
+  const years = Object.keys(db).map(Number).sort((a,b) => b-a)
+  const current = years[0]
+  const [year, setYear] = useState(current)
+  const [view, setView] = useState<View>('B-grupos')
+  const g = db[year]
+  const [round, setRound] = useState(g.round)
+  useEffect(() => saveDb(db), [db])
+  useEffect(() => setRound(db[year].round), [year])
   const done = g.matches.every(m => m.hg !== undefined)
-  const used = new Set(g.domino.history.filter(h => h.cycle === g.domino.cycle).map(h => h.stone.join('')))
-  const last = g.domino.history.at(-1)?.stone.join('')
-  const next = g.matches.filter(m => m.round === g.round && m.hg === undefined)
+  const editable = year === current
+  const sim = () => { const n = simulateRound(g); setDb({ ...db, [year]: n }); setRound(Math.min(n.round, 5)) }
+  const nav = (v: View, label: string, icon?: JSX.Element) => <a className={view === v ? 'on' : ''} onClick={() => setView(v)}>{icon}{label}</a>
+  const titles: Record<View,string> = { 'B-grupos':'Série B · Fase de grupos', 'B-semi':'Série B · Semifinais', 'B-final':'Série B · Final', A:'Série A', hist:'Histórico de jogos' }
+
   return <div className="app">
-    <aside><h1>BRASILEIRÃO<br/>SIMULATOR</h1><nav><a className="on">Série B · Grupos</a><a>Série A</a><a>Clubes</a><a>Histórico</a></nav></aside>
+    <aside><h1>BRASILEIRÃO<br/>SIMULATOR</h1>
+      <label className="ano">Temporada<select value={year} onChange={e => setYear(Number(e.target.value))}>{years.map(y => <option key={y} value={y}>{y}{y === current ? ' (atual)' : ''}</option>)}</select></label>
+      <nav><h6>Série B</h6>{nav('B-grupos','Fase de grupos',<Calendar size={13}/>)}{nav('B-semi','Semifinais',<Trophy size={13}/>)}{nav('B-final','Final',<Trophy size={13}/>)}
+        <h6>Série A</h6>{nav('A','Temporada regular / Playoffs')}
+        <h6>Arquivo</h6>{nav('hist','Histórico de jogos',<History size={13}/>)}</nav></aside>
     <main>
-      <header><div><small>Temporada {g.season} · Série B</small><h2>Fase de grupos · Rodada {Math.min(g.round,5)}/5</h2></div>
-        <div className="actions"><button disabled={done} onClick={() => setG(simulateRound(g))}><Play size={14}/> Simular rodada</button>
-        <button className="ghost" onClick={() => { if (confirm('Reiniciar carreira?')) { reset(); setG(newGame()) } }}><RotateCcw size={14}/></button></div></header>
-      <div className="grid">
-        {(['A','B'] as const).map(k => <section key={k}><h3>Grupo {k}</h3>
-          <table><thead><tr><th>#</th><th>Clube</th><th>P</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GP</th><th>GC</th><th>SG</th></tr></thead><tbody>
-          {standings(g.groups[k], g.matches.filter(m => m.group === k), g.tiebreak).map((r,i) =>
-            <tr key={r.id} className={i<2?'up':i===4?'down':''}><td>{i+1}</td><td><Badge id={r.id}/>{byId(r.id).name}</td><td><b>{r.p}</b></td><td>{r.j}</td><td>{r.v}</td><td>{r.e}</td><td>{r.d}</td><td>{r.gf}</td><td>{r.ga}</td><td>{r.gd}</td></tr>)}
-          </tbody></table></section>)}
-        <section><h3>Partidas</h3>{g.matches.filter(m => m.round === Math.min(g.round, 5) || m.round === g.round-1).sort((a,b)=>b.round-a.round).map(m =>
-          <div className="match" key={m.id}><span>{byId(m.home).name}</span><b>{m.hg === undefined ? '×' : `${m.hg} × ${m.ag}`}</b><span>{byId(m.away).name}</span><em>{m.stone ? m.stone.join('|') : ''}</em></div>)}
-          {next.length === 0 && !done && <p>Rodada concluída.</p>}</section>
-        <section><h3>Central do dominó · ciclo {g.domino.cycle} · {g.domino.stock.length} restantes</h3>
-          <div className="stones">{fullSet().map(s => { const k = s.join(''); return <div key={k} className={`stone ${used.has(k)?'used':''} ${last===k?'last':''}`}>{s[0]}<i/>{s[1]}</div> })}</div></section>
-      </div>
+      <header><div><small>Temporada {year}{editable ? '' : ' · somente leitura'}</small><h2>{titles[view]}</h2></div>
+        <div className="actions">{editable && view === 'B-grupos' && <button disabled={done} onClick={sim}><Play size={14}/> Simular rodada {Math.min(g.round,5)}</button>}
+        <button className="ghost" onClick={() => { if (confirm('Reiniciar carreira? Todas as temporadas serão apagadas.')) { resetDb(); const n = newGame(); setDb({ [n.season]: n }); setYear(n.season) } }}><RotateCcw size={14}/></button></div></header>
+
+      {view === 'B-grupos' && <div className="grid2"><div className="tabelas">
+        {(['A','B'] as const).map(k => <section key={k}><h3>Grupo {k}</h3><table><thead><tr><th>#</th><th>Clube</th><th>P</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GP</th><th>GC</th><th>SG</th></tr></thead><tbody>
+          {standings(g.groups[k], g.matches.filter(m => m.group === k), g.tiebreak).map((r,i) => <tr key={r.id} className={i<2?'up':i===4?'down':''}><td>{i+1}</td><td><Badge id={r.id}/>{byId(r.id).name}</td><td><b>{r.p}</b></td><td>{r.j}</td><td>{r.v}</td><td>{r.e}</td><td>{r.d}</td><td>{r.gf}</td><td>{r.ga}</td><td>{r.gd}</td></tr>)}
+        </tbody></table></section>)}</div><Rodada g={g} round={round} setRound={setRound}/></div>}
+
+      {(view === 'B-semi' || view === 'B-final' || view === 'A') && <section className="vazio">Esta fase ainda não foi implementada nesta versão{view !== 'A' ? ' e só abre após o fim da fase de grupos.' : '.'}</section>}
+
+      {view === 'hist' && <section className="rodada">{[5,4,3,2,1].map(r => { const ms = g.matches.filter(m => m.round === r && m.hg !== undefined)
+        return ms.length ? <div key={r}><h4>Série B · Fase de grupos · Rodada {r}</h4>{ms.map(m => <div key={m.id} className="jogo"><span className="h">{byId(m.home).name}</span><b>{m.hg} x {m.ag}</b><span className="a">{byId(m.away).name}</span><em>{m.stone?.join('|')}</em></div>)}</div> : null })}
+        {!g.matches.some(m => m.hg !== undefined) && <p className="folga">Nenhum jogo disputado em {year}.</p>}</section>}
     </main></div>
 }

@@ -20,3 +20,9 @@ export function simulateRound(s: GameState): GameState {
 export const save=(s:GameState)=>localStorage.setItem(KEY,JSON.stringify(s))
 export const load=():GameState|null=>{ try { const r=localStorage.getItem(KEY); const s=r&&JSON.parse(r); return s?.version===1?s:null } catch { return null } }
 export const reset=()=>localStorage.removeItem(KEY)
+export type Db = Record<number, GameState>
+const DB='brasileirao-db'
+/** Base de dados de temporadas: uma entrada por ano (migra o save antigo). */
+export const loadDb=():Db=>{ try { const r=localStorage.getItem(DB); if (r) return JSON.parse(r) } catch { /* ignora */ } const g=load()??newGame(); return {[g.season]:g} }
+export const saveDb=(d:Db)=>localStorage.setItem(DB,JSON.stringify(d))
+export const resetDb=()=>{ reset(); localStorage.removeItem(DB) }
