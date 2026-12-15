@@ -6,10 +6,10 @@ import { Play, RotateCcw, ChevronLeft, ChevronRight, Trophy, History, Calendar, 
 import { byId } from './data/clubs'
 import Crest from './components/common/Crest'
 import { standings } from './engine/standingsEngine'
-import { loadDb, newGame, saveDb, simulateRound, resetDb, buildA } from './engine/gameEngine'
+import { loadDb, newGame, saveDb, simulateRound, resetDb, buildA, nextSeason } from './engine/gameEngine'
 import { agg, tieWinner } from './engine/knockoutEngine'
 import type { Db } from './engine/gameEngine'
-import type { GameState, Match } from './types'
+import type { GameState, Match, SerieA } from './types'
 
 type View = 'B-grupos' | 'B-semi' | 'B-final' | 'A-geral' | 'A-ca' | 'A-cb' | 'A-cal' | 'A-po' | 'A-hex' | 'hist'
 type Live = { m: number; goals: Record<string, { h: number[]; a: number[] }>; next: GameState }
@@ -46,11 +46,15 @@ function Bracket({ g }: { g: GameState }) {
     <div className="col"><h4>Final · ida e volta</h4><Tie title="Final" ms={f} t={f[0] ? [f[0].home, f[0].away] : [tieWinner(ties('SF1')), tieWinner(ties('SF2'))]}/></div>
     <div className="col"><h4>Campeão</h4><div className="tie">{g.bChampion ? <div className="tr win"><Crest id={g.bChampion} size={28}/><span>{byId(g.bChampion).name}</span></div> : <span className="mut">A definir</span>}</div></div></div></>
 }
-function Playoffs({ ids, ms, tb }: { ids: string[]; ms: Match[]; tb: Record<string, number> }) {
-  const gs = standings(ids, ms, tb).map(r => r.id); const q = (a: number, b: number) => [gs[a-1], gs[b-1]]; const n: undefined[] = [undefined, undefined]
-  return <><p className="aviso">Projeção pela classificação geral atual. Quartas, semifinais e final em ida e volta; empate no agregado vai aos pênaltis.</p>
-    <div className="bracket"><div className="col"><h4>Quartas de final</h4><Tie title="1º × 8º" ms={[]} t={q(1,8)}/><Tie title="4º × 5º" ms={[]} t={q(4,5)}/><Tie title="2º × 7º" ms={[]} t={q(2,7)}/><Tie title="3º × 6º" ms={[]} t={q(3,6)}/></div>
-    <div className="col"><h4>Semifinais</h4><Tie title="Semifinal 1" ms={[]} t={n}/><Tie title="Semifinal 2" ms={[]} t={n}/></div><div className="col"><h4>Final</h4><Tie title="Final" ms={[]} t={n}/></div></div></>
+const aLabel = (r: number) => r <= 28 ? `Simular rodada ${r}/28` : r <= 34 ? `Simular ${r % 2 ? 'ida' : 'volta'} · ${r <= 30 ? 'quartas' : r <= 32 ? 'semifinais' : 'final'}` : `Simular rodada ${r - 34}/5 · hexagonal`
+function Playoffs({ a, reg }: { a: SerieA; reg: Match[] }) {
+  const gs = a.seeds ?? standings([...a.groups.A, ...a.groups.B], reg, a.tiebreak).map(r => r.id)
+  const ty = (k: string) => a.matches.filter(m => m.group === k), w = (k: string) => tieWinner(ty(k))
+  const t = (k: string, fb: (string | undefined)[]) => ty(k)[0] ? [ty(k)[0].home, ty(k)[0].away] : fb, q = (x: number, y: number) => [gs[x-1], gs[y-1]]
+  return <>{!a.seeds && <p className="aviso">Projeção pela classificação geral atual. Quartas, semifinais e final em ida e volta; empate no agregado vai aos pênaltis.</p>}
+    <div className="bracket"><div className="col"><h4>Quartas de final</h4><Tie title="1º × 8º" ms={ty('AQ1')} t={t('AQ1', q(1,8))}/><Tie title="4º × 5º" ms={ty('AQ2')} t={t('AQ2', q(4,5))}/><Tie title="2º × 7º" ms={ty('AQ3')} t={t('AQ3', q(2,7))}/><Tie title="3º × 6º" ms={ty('AQ4')} t={t('AQ4', q(3,6))}/></div>
+    <div className="col"><h4>Semifinais</h4><Tie title="Semifinal 1" ms={ty('AS1')} t={t('AS1', [w('AQ1'), w('AQ2')])}/><Tie title="Semifinal 2" ms={ty('AS2')} t={t('AS2', [w('AQ3'), w('AQ4')])}/></div>
+    <div className="col"><h4>Final</h4><Tie title="Final" ms={ty('AF')} t={t('AF', [w('AS1'), w('AS2')])}/>{a.champion && <div className="tie"><h6>Campeão</h6><div className="tr win"><Crest id={a.champion} size={28}/><span>{byId(a.champion).name}</span></div></div>}</div></div></>
 }
 
 function Game({ initialDb, onSave, user, onLogout }: { initialDb: Db; onSave?: (d: Db) => void; user?: string; onLogout?: () => void }) {
@@ -61,11 +65,12 @@ function Game({ initialDb, onSave, user, onLogout }: { initialDb: Db; onSave?: (
   const [view, setView] = useState<View>('B-grupos'); const [open, setOpen] = useState(false)
   const g = db[year]
   const [live, setLive] = useState<Live | null>(null)
-  const A = useMemo(() => g.serieA ?? buildA(), [g.serieA]); const [aRound, setARound] = useState(g.serieA?.round ?? 1)
+  const A = useMemo(() => g.serieA ?? buildA(g.aIds), [g.serieA, g.aIds]); const reg = A.matches.filter(m => ['CA', 'CB', 'INT'].includes(m.group)); const [aRound, setARound] = useState(g.serieA?.round ?? 1)
   const [round, setRound] = useState(g.round)
   useEffect(() => { saveDb(db); onSave?.(db) }, [db])
-  useEffect(() => setRound(Math.min(db[year].round, 5)), [year])
-  const done = g.phase === 'A-regular' && g.serieA!.matches.every(m => m.hg !== undefined)
+  useEffect(() => { setRound(Math.min(db[year].round, 5)); setARound(Math.min(db[year].serieA?.round ?? 1, 28)) }, [year])
+  const done = g.phase === 'fim'
+  const next = () => { const n = nextSeason(g); setDb({ ...db, [n.season]: n }); setYear(n.season); setView('B-grupos') }
   const editable = year === current
   useEffect(() => { if (!live) return; const t0 = Date.now()
     const id = setInterval(() => { const m = Math.floor((Date.now() - t0) / 5000 * 90)
@@ -78,7 +83,7 @@ function Game({ initialDb, onSave, user, onLogout }: { initialDb: Db; onSave?: (
     setRound(Math.min(g.round, 5)); setARound(g.serieA?.round ?? 1); setLive({ m: 0, goals, next: n }) }
   const nav = (v: View, label: string, icon?: JSX.Element) => <a className={view === v ? 'on' : ''} onClick={() => { setView(v); setOpen(false) }}>{icon}{label}</a>
   const titles: Record<View,string> = { 'B-grupos':'Série B · Fase de grupos', 'B-semi':'Série B · Semifinais', 'B-final':'Série B · Final', 'A-geral':'Série A · Classificação geral', 'A-ca':'Série A · Conferência A', 'A-cb':'Série A · Conferência B', 'A-cal':'Série A · Calendário', 'A-po':'Série A · Playoffs', 'A-hex':'Série A · Hexagonal', hist:'Histórico de jogos' }
-  const label = g.phase === 'B-grupos' ? `Simular rodada ${g.round}/5` : g.phase === 'B-semi' ? `Simular ${g.round === 6 ? 'ida' : 'volta'} · semifinais` : g.phase === 'B-final' ? `Simular ${g.round === 8 ? 'ida' : 'volta'} · final` : `Simular rodada ${g.serieA!.round}/28`
+  const label = g.phase === 'B-grupos' ? `Simular rodada ${g.round}/5` : g.phase === 'B-semi' ? `Simular ${g.round === 6 ? 'ida' : 'volta'} · semifinais` : g.phase === 'B-final' ? `Simular ${g.round === 8 ? 'ida' : 'volta'} · final` : aLabel(g.serieA!.round)
 
   return <div className="app">
     {open && <div className="scrim" onClick={() => setOpen(false)}/>}
@@ -89,7 +94,7 @@ function Game({ initialDb, onSave, user, onLogout }: { initialDb: Db; onSave?: (
         <h6>Arquivo</h6>{nav('hist','Histórico de jogos',<History size={13}/>)}</nav>{onLogout && <div className="user"><small>{user}</small><button className="ghost" onClick={onLogout}>Sair</button></div>}</aside>
     <main>
       <header><button className="ghost burger" onClick={() => setOpen(true)} aria-label="Menu"><Menu size={16}/></button><div><small>Temporada {year}{editable ? '' : ' · somente leitura'}</small><h2>{titles[view]}</h2></div>
-        <div className="actions">{editable && <button disabled={done || !!live} onClick={sim}><Play size={14}/> {label}</button>}
+        <div className="actions">{editable && (done ? <button onClick={next}><Play size={14}/> Iniciar temporada {g.season + 1}</button> : <button disabled={!!live} onClick={sim}><Play size={14}/> {label}</button>)}
         <button className="ghost" onClick={() => { if (confirm('Reiniciar carreira? Todas as temporadas serão apagadas.')) { resetDb(); const n = newGame(); setDb({ [n.season]: n }); setYear(n.season) } }}><RotateCcw size={14}/></button></div></header>
 
       {view === 'B-grupos' && <div className="grid2"><div className="tabelas">
@@ -97,19 +102,22 @@ function Game({ initialDb, onSave, user, onLogout }: { initialDb: Db; onSave?: (
           {standings(g.groups[k], g.matches.filter(m => m.group === k), g.tiebreak).map((r,i) => <tr key={r.id} className={i<2?'up':i===4?'down':''}><td>{i+1}</td><td><Crest id={r.id}/>{byId(r.id).name}</td><td><b>{r.p}</b></td><td>{r.j}</td><td>{r.v}</td><td>{r.e}</td><td>{r.d}</td><td>{r.gf}</td><td>{r.ga}</td><td>{r.gd}</td></tr>)}
         </tbody></table></section>)}</div><Rodada g={g} round={round} setRound={setRound} live={live}/></div>}
 
+      {g.phase === 'fim' && g.result && <section className="fim"><b>🏆 {byId(g.result.champA).name}</b> é o campeão da Série A (vice: {byId(g.result.viceA).name}). Série B: {byId(g.result.champB).name}.<br/>Rebaixados da A: {g.result.relA.map(i => byId(i).name).join(', ')}. Acessos à A: {g.result.promB.map(i => byId(i).name).join(', ')}. Rebaixados da B (1 ano fora): {g.result.relB.map(i => byId(i).name).join(', ')}.</section>}
       {(view === 'B-semi' || view === 'B-final') && <Bracket g={g}/>}
-      {view.startsWith('A-') && g.phase !== 'A-regular' && <p className="aviso">Pré-visualização: a Série A começa depois da final da Série B.</p>}
-      {view === 'A-geral' && <Tab title="Classificação geral · 20 clubes" ids={[...A.groups.A, ...A.groups.B]} ms={A.matches} tb={A.tiebreak} up={8} down={14}/>}
+      {view.startsWith('A-') && g.phase.startsWith('B') && <p className="aviso">Pré-visualização: a Série A começa depois da final da Série B.</p>}
+      {view === 'A-geral' && <Tab title="Classificação geral · 20 clubes" ids={[...A.groups.A, ...A.groups.B]} ms={reg} tb={A.tiebreak} up={8} down={14}/>}
       {view === 'A-ca' && <Tab title="Conferência A (jogos intraconferência)" ids={A.groups.A} ms={A.matches.filter(m => m.group === 'CA')} tb={A.tiebreak}/>}
       {view === 'A-cb' && <Tab title="Conferência B (jogos intraconferência)" ids={A.groups.B} ms={A.matches.filter(m => m.group === 'CB')} tb={A.tiebreak}/>}
-      {view === 'A-cal' && <section className="rodada"><div className="rh"><button className="ghost" disabled={aRound<=1} onClick={() => setARound(aRound-1)}><ChevronLeft size={14}/></button><h3>Rodada {aRound}/28 · {aRound <= 18 ? 'Intraconferência' : 'Interconferência'}{live && aRound === A.round && g.phase === 'A-regular' ? ` · ⏱ ${live.m}'` : ''}</h3><button className="ghost" disabled={aRound>=28} onClick={() => setARound(aRound+1)}><ChevronRight size={14}/></button></div>
+      {view === 'A-cal' && <section className="rodada"><div className="rh"><button className="ghost" disabled={aRound<=1} onClick={() => setARound(aRound-1)}><ChevronLeft size={14}/></button><h3>Rodada {aRound}/28 · {aRound <= 18 ? 'Intraconferência' : 'Interconferência'}{live && aRound === A.round && g.phase.startsWith('A') ? ` · ⏱ ${live.m}'` : ''}</h3><button className="ghost" disabled={aRound>=28} onClick={() => setARound(aRound+1)}><ChevronRight size={14}/></button></div>
         {A.matches.filter(m => m.round === aRound).map(m => <Row key={m.id} m={m} live={aRound === A.round ? live : null}/>)}</section>}
-      {view === 'A-po' && <Playoffs ids={[...A.groups.A, ...A.groups.B]} ms={A.matches} tb={A.tiebreak}/>}
-      {view === 'A-hex' && <section className="vazio">Hexagonal do rebaixamento: ainda não implementado.</section>}
+      {view === 'A-po' && <Playoffs a={A} reg={reg}/>}
+      {view === 'A-hex' && (A.hex ? <><Tab title="Hexagonal do rebaixamento · pontuação zerada" ids={A.hex} ms={A.matches.filter(m => m.group === 'HEX')} tb={A.tiebreak} up={2} down={2}/>
+        <section className="rodada">{[1,2,3,4,5].map(r => <div key={r}><h5>Rodada {r}</h5>{A.matches.filter(m => m.round === 34 + r).map(m => <Row key={m.id} m={m} live={A.round === 34 + r ? live : null}/>)}</div>)}</section></>
+        : <section className="vazio">O hexagonal começa depois dos playoffs, com os clubes do 15º ao 20º da temporada regular.</section>)}
 
-      {view === 'hist' && <section className="rodada">{[9,8,7,6,5,4,3,2,1].map(r => { const ms = g.matches.filter(m => m.round === r && m.hg !== undefined)
+      {view === 'hist' && <><section><h3>Campeões por temporada</h3>{years.filter(y => db[y].result).map(y => { const r = db[y].result!; return <div className="jogo" key={y}><span className="h">{y} · Série A: {byId(r.champA).name} (vice {byId(r.viceA).name})</span><b/><span className="a">Série B: {byId(r.champB).name}</span></div> })}{!years.some(y => db[y].result) && <p className="folga">Nenhuma temporada concluída ainda.</p>}</section><section className="rodada">{[9,8,7,6,5,4,3,2,1].map(r => { const ms = g.matches.filter(m => m.round === r && m.hg !== undefined)
         return ms.length ? <div key={r}><h4>Série B · Rodada {r}</h4>{ms.map(m => <div key={m.id} className="jogo"><span className="h">{byId(m.home).name}<Crest id={m.home}/></span><b>{m.hg} x {m.ag}</b><span className="a"><Crest id={m.away}/>{byId(m.away).name}</span><em>{m.stone?.join('|')}</em></div>)}</div> : null })}
-        {!g.matches.some(m => m.hg !== undefined) && <p className="folga">Nenhum jogo disputado em {year}.</p>}</section>}
+        {!g.matches.some(m => m.hg !== undefined) && <p className="folga">Nenhum jogo disputado em {year}.</p>}</section></>}
     </main></div>
 }
 
